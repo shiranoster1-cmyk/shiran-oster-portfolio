@@ -91,6 +91,12 @@
       .map((p, i) => `<p class="${i === 0 ? "about-lead" : ""}">${esc(p)}</p>`)
       .join("");
 
+    const contact = window.SITE_CONTACT || {};
+    const emailLink = $("#contactEmail");
+    emailLink.href = `mailto:${contact.email}`;
+    emailLink.textContent = contact.email;
+    $("#contactLinkedin").href = contact.linkedin;
+
     const open = document.body.classList.contains("menu-open");
     $(".visually-hidden", els.menuToggle).textContent = open ? t("nav.close") : t("nav.menu");
     $("#year").textContent = new Date().getFullYear();
@@ -102,8 +108,10 @@
     const style = c.position ? `object-position:${c.position}` : "";
     const still = imgTag(c, p.name, { sizes: "(min-width: 760px) 50vw, 100vw", loading: i < 2 ? "eager" : "lazy", style });
     if (!c.video) return still;
-    return `<video class="card-video" muted loop playsinline preload="none"
-      poster="${imgUrl(c.path, c.ext)}" ${style ? `style="${style}"` : ""}>
+    const vStyle = c.videoPosition ? `object-position:${c.videoPosition}` : "";
+    return `<video class="card-video" muted loop playsinline disablepictureinpicture aria-hidden="true"
+      preload="${window.COVER_PLAY === "hover" ? "none" : "metadata"}"
+      poster="${imgUrl(c.path, c.ext)}" ${vStyle ? `style="${vStyle}"` : ""}>
       <source src="${esc(asset(c.video))}" type="video/mp4"></video>`;
   }
 
@@ -148,6 +156,23 @@
     </div>`;
   }
 
+  // Project video: a YouTube link (any youtu.be / youtube.com form) or a local .mp4 file
+  function youtubeId(url) {
+    const m = String(url).match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);
+    return m ? m[1] : (/^[\w-]{11}$/.test(url) ? url : null);
+  }
+  function videoBlock(url, p, k) {
+    const title = `${p.name} — video${p.videos.length > 1 ? ` ${k + 1}` : ""}`;
+    const id = youtubeId(url);
+    const inner = id
+      ? `<iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1&playsinline=1"
+          title="${esc(title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen></iframe>`
+      : `<video src="${esc(asset(url))}" controls playsinline preload="metadata" title="${esc(title)}"></video>`;
+    return `<figure class="pv-video reveal">${inner}</figure>`;
+  }
+
   function renderProject(slug) {
     const index = PROJECTS.findIndex((p) => p.slug === slug);
     if (index < 0) return false;
@@ -170,7 +195,7 @@
       </header>
 
       <div class="container">
-        <figure class="pv-hero${p.hero.fit === "square" ? " pv-hero--square" : ""}">
+        <figure class="pv-hero${p.hero.fit ? ` pv-hero--${p.hero.fit}` : ""}">
           ${imgTag(p.hero, altFor(p, 1), { sizes: "100vw", loading: "eager" })}
         </figure>
       </div>
@@ -191,12 +216,17 @@
       ${tx.concept ? `
       <section class="container pv-block pv-concept reveal">
         ${heading("concept")}
-        <p>${esc(tx.concept)}</p>
+        ${tx.concept.split(/\n\s*\n/).map((para) => `<p>${esc(para.trim())}</p>`).join("")}
       </section>` : ""}
 
       <div class="container pv-gallery">
         ${(p.gallery || []).map((b) => galleryBlock(b, p, counter)).join("")}
       </div>
+
+      ${(p.videos || []).length ? `
+      <section class="container pv-videos">
+        ${p.videos.map((v, k) => videoBlock(v, p, k)).join("")}
+      </section>` : ""}
 
       <nav class="pv-end" aria-label="${esc(t("project.next"))}">
         <a class="pv-next" href="#/project/${next.slug}" data-link data-cursor="view">
@@ -303,13 +333,40 @@
 
   if ("IntersectionObserver" in window) {
     const visible = new Map();
+    const updateNav = () => {
+      if (currentView !== "home") return;
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      setActiveNav(atBottom || visible.get("contact") ? "contact"
+        : visible.get("about") ? "about" : visible.get("projects") ? "projects" : null);
+    };
     const io = new IntersectionObserver((entries) => {
       entries.forEach((en) => visible.set(en.target.id, en.isIntersecting));
-      if (currentView !== "home") return;
-      setActiveNav(visible.get("about") ? "about" : visible.get("projects") ? "projects" : null);
+      updateNav();
     }, { rootMargin: "-45% 0px -50% 0px" });
-    ["projects", "about"].forEach((id) => io.observe(document.getElementById(id)));
+    ["projects", "about", "contact"].forEach((id) => io.observe(document.getElementById(id)));
+    window.addEventListener("scroll", updateNav, { passive: true });
   }
+
+  /* ── Contact: copy e-mail ─────────────────────────────────── */
+
+  const copyBtn = $("#contactCopy");
+  let copyTimer = null;
+  copyBtn.addEventListener("click", async () => {
+    const email = (window.SITE_CONTACT || {}).email || "";
+    try {
+      await navigator.clipboard.writeText(email);
+    } catch (e) { // older browsers / no permission: select-and-copy fallback
+      const ta = document.createElement("textarea");
+      ta.value = email; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch (err) { /* ignore */ }
+      ta.remove();
+    }
+    copyBtn.textContent = `${t("contact.copied")} ✓`;
+    copyBtn.classList.add("is-done");
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { copyBtn.textContent = t("contact.copy"); copyBtn.classList.remove("is-done"); }, 2000);
+  });
 
   /* ── Scroll reveals ───────────────────────────────────────── */
 
@@ -353,6 +410,42 @@
   }));
 
   /* ── Scroll-driven effects: header state + hero parallax ──── */
+
+  /* ── Hero teasers: two different random products, one per side ── */
+
+  function buildHeroProducts() {
+    const list = window.HERO_PRODUCTS || [];
+    if (list.length < 2) return;
+    // ?hero=left,right forces a pair (handy for previewing)
+    const forced = (new URLSearchParams(location.search).get("hero") || "").split(",")
+      .map((id) => list.find((p) => p.id === id.trim())).filter(Boolean);
+    let pair;
+    if (forced.length === 2 && forced[0] !== forced[1]) pair = forced;
+    else {
+      const a = Math.floor(Math.random() * list.length);
+      let b = Math.floor(Math.random() * (list.length - 1));
+      if (b >= a) b++;
+      pair = [list[a], list[b]];
+    }
+    const art = $("#heroArt");
+    pair.forEach((p, i) => {
+      const side = i === 0 ? "left" : "right";
+      const el = document.createElement("div");
+      el.className = `hero-product hero-product--${side}`;
+      el.dataset.depth = side === "left" ? "-14" : "18";
+      el.dataset.product = p.id;
+      const s = el.style;
+      s.setProperty("--ar", (p.w / p.h).toFixed(4));
+      s.setProperty("--fx", p.fx); s.setProperty("--fy", p.fy);
+      s.setProperty("--s", p.size); s.setProperty("--sm", p.sizeMobile || p.size * 0.52);
+      const nudge = p[side] || {};
+      if (nudge.x) s.setProperty("--ax", nudge.x);
+      if (nudge.y) s.setProperty("--ay", nudge.y);
+      el.innerHTML = `<img src="${asset(`assets/img/hero/${p.src}`)}" width="${p.w}" height="${p.h}" alt="" decoding="async" fetchpriority="high">`;
+      art.appendChild(el);
+    });
+  }
+  buildHeroProducts();
 
   const hero = $(".hero");
   const products = $$(".hero-product");
@@ -422,7 +515,16 @@
   function bindCardVideos() {
     const videos = $$(".card-video", els.grid);
     if (!videos.length) return;
-    if (finePointer()) {
+    const always = window.COVER_PLAY !== "hover";
+    if (always) {
+      // All covers loop together; each pauses while off screen to save battery.
+      if (reduceMotion()) return;
+      if (!("IntersectionObserver" in window)) { videos.forEach((v) => v.play().catch(() => {})); return; }
+      videoIO = videoIO || new IntersectionObserver((entries) => {
+        entries.forEach((en) => (en.isIntersecting ? en.target.play().catch(() => {}) : en.target.pause()));
+      }, { threshold: 0.1 });
+      videos.forEach((v) => videoIO.observe(v));
+    } else if (finePointer()) {
       videos.forEach((v) => {
         const card = v.closest(".project-card");
         card.addEventListener("mouseenter", () => { v.play().catch(() => {}); });
