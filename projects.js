@@ -33,7 +33,7 @@
 (function () {
   const img = (path, w, h, hasMd = false, ext = "jpg") => ({ path, w, h, hasMd, ext });
 
-  window.COVER_PLAY = "always"; // "always" | "hover"
+  window.COVER_PLAY = "hover"; // "hover" | "always"
 
   window.PORTFOLIO_PROJECTS = [
     {

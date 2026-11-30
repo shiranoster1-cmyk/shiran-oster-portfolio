@@ -108,10 +108,10 @@
     const style = c.position ? `object-position:${c.position}` : "";
     const still = imgTag(c, p.name, { sizes: "(min-width: 760px) 50vw, 100vw", loading: i < 2 ? "eager" : "lazy", style });
     if (!c.video) return still;
+    // The still image stays underneath; the loop fades in over it while it plays.
     const vStyle = c.videoPosition ? `object-position:${c.videoPosition}` : "";
-    return `<video class="card-video" muted loop playsinline disablepictureinpicture aria-hidden="true"
-      preload="${window.COVER_PLAY === "hover" ? "none" : "metadata"}"
-      poster="${imgUrl(c.path, c.ext)}" ${vStyle ? `style="${vStyle}"` : ""}>
+    return `${still}<video class="card-video" muted loop playsinline disablepictureinpicture aria-hidden="true"
+      preload="${window.COVER_PLAY === "hover" ? "none" : "metadata"}" ${vStyle ? `style="${vStyle}"` : ""}>
       <source src="${esc(asset(c.video))}" type="video/mp4"></video>`;
   }
 
@@ -515,25 +515,35 @@
   function bindCardVideos() {
     const videos = $$(".card-video", els.grid);
     if (!videos.length) return;
+    if (reduceMotion()) return;
+    const media = (v) => v.closest(".card-media");
+    const start = (v) => {
+      v.currentTime = 0;
+      v.play().catch(() => {});
+    };
+    const stop = (v) => {
+      media(v).classList.remove("is-playing");
+      v.pause();
+    };
+    // Show the loop only once frames are actually playing, so the still never flashes blank.
+    videos.forEach((v) => v.addEventListener("playing", () => { if (!v.paused) media(v).classList.add("is-playing"); }));
+
     const always = window.COVER_PLAY !== "hover";
-    if (always) {
-      // All covers loop together; each pauses while off screen to save battery.
-      if (reduceMotion()) return;
-      if (!("IntersectionObserver" in window)) { videos.forEach((v) => v.play().catch(() => {})); return; }
-      videoIO = videoIO || new IntersectionObserver((entries) => {
-        entries.forEach((en) => (en.isIntersecting ? en.target.play().catch(() => {}) : en.target.pause()));
-      }, { threshold: 0.1 });
-      videos.forEach((v) => videoIO.observe(v));
-    } else if (finePointer()) {
+    if (!always && finePointer()) {
+      // Computer: a cover comes alive only while the mouse is on it.
       videos.forEach((v) => {
         const card = v.closest(".project-card");
-        card.addEventListener("mouseenter", () => { v.play().catch(() => {}); });
-        card.addEventListener("mouseleave", () => { v.pause(); });
+        card.addEventListener("mouseenter", () => start(v));
+        card.addEventListener("mouseleave", () => stop(v));
+        card.addEventListener("focus", () => start(v));
+        card.addEventListener("blur", () => stop(v));
       });
-    } else if ("IntersectionObserver" in window && !reduceMotion()) {
-      videoIO = videoIO || new IntersectionObserver((entries) => {
-        entries.forEach((en) => (en.isIntersecting ? en.target.play().catch(() => {}) : en.target.pause()));
-      }, { threshold: 0.5 });
+    } else if ("IntersectionObserver" in window) {
+      // "always": every cover on screen loops. Phones in "hover" mode: the card that is mostly on screen plays.
+      if (videoIO) videoIO.disconnect();
+      videoIO = new IntersectionObserver((entries) => {
+        entries.forEach((en) => (en.isIntersecting ? start(en.target) : stop(en.target)));
+      }, { threshold: always ? 0.1 : 0.6 });
       videos.forEach((v) => videoIO.observe(v));
     }
   }
